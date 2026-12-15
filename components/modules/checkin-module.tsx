@@ -41,6 +41,7 @@ import {
 import { useIsMobile } from "@/components/ui/use-mobile"
 import { matchesTextSearch } from "@/lib/search-utils"
 import { ErrorBanner } from '@/components/ui/error-banner'
+import type { InscricaoHyrox } from '@/lib/checkin/hyrox'
 
 interface CheckInData {
   id?: string
@@ -56,6 +57,31 @@ interface CheckInData {
   event_time?: string
   validated?: boolean
   validated_at?: string | null
+  /** Treinos de HYROX em que este CPF se inscreveu (qualquer evento). */
+  hyrox?: InscricaoHyrox[]
+}
+
+type FiltroHyrox = 'sim' | 'nao'
+
+/** "15/12" a partir de "2026-12-15". */
+const diaMes = (data: string) => {
+  const [, m, d] = data.split('-')
+  return d && m ? `${d}/${m}` : data
+}
+
+/** Treinos de HYROX da pessoa em uma linha: "Treinão HYROX · Evolve Gama II (15/12)". */
+const textoHyrox = (lista?: InscricaoHyrox[]) =>
+  (lista ?? []).map(i => `${i.titulo} (${diaMes(i.data)})`).join('; ')
+
+/** Selo da coluna HYROX: vazio, "HYROX" ou "HYROX ×N". */
+function SeloHyrox({ lista }: { lista?: InscricaoHyrox[] }) {
+  const n = lista?.length ?? 0
+  if (!n) return <span className="text-ink-subtle">—</span>
+  return (
+    <span title={textoHyrox(lista)} aria-label={`Inscrito em HYROX: ${textoHyrox(lista)}`}>
+      <StatusPill tone="brand" dot={false}>{n > 1 ? `HYROX ×${n}` : 'HYROX'}</StatusPill>
+    </span>
+  )
 }
 
 interface EventoOption {
@@ -116,6 +142,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
   const [selectedSexo, setSelectedSexo] = useState<string | null>(null)
   const [selectedPelotao, setSelectedPelotao] = useState<string | null>(null)
   const [selectedDia, setSelectedDia] = useState<string | null>(null)
+  const [selectedHyrox, setSelectedHyrox] = useState<FiltroHyrox | null>(null)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -151,6 +178,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
     sexo: useId(),
     pelotao: useId(),
     dia: useId(),
+    hyrox: useId(),
   }
 
   const uniquePelotoes = Array.from(new Set(checkInData.map(c => c.pelotao).filter(Boolean))) as string[]
@@ -165,7 +193,9 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
   })
   const statsByDia = (dia: string) => checkInData.filter(c => extractDay(c.data) === dia).length
 
-  const activeFilterCount = [selectedSexo !== null, selectedPelotao !== null, selectedDia !== null, activeFilter !== 'all'].filter(Boolean).length
+  const activeFilterCount = [selectedSexo !== null, selectedPelotao !== null, selectedDia !== null, selectedHyrox !== null, activeFilter !== 'all'].filter(Boolean).length
+  const fezHyrox = (c: CheckInData) => (c.hyrox?.length ?? 0) > 0
+  const totalHyrox = checkInData.filter(fezHyrox).length
 
   const pelotaoTone = (pelotao?: string): StatusTone => PELOTAO_TONE[pelotao ?? ''] ?? 'neutral'
 
@@ -185,6 +215,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
     setSelectedSexo(null)
     setSelectedPelotao(null)
     setSelectedDia(null)
+    setSelectedHyrox(null)
   }, [])
 
   // Reset scroll position on mount
@@ -441,7 +472,8 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
     const matchesSexo = !selectedSexo || item.sexo === selectedSexo
     const matchesPelotao = !selectedPelotao || item.pelotao === selectedPelotao
     const matchesDia = !selectedDia || extractDay(item.data) === selectedDia
-    return matchesSearch && matchesFilter && matchesSexo && matchesPelotao && matchesDia
+    const matchesHyrox = !selectedHyrox || (selectedHyrox === 'sim') === fezHyrox(item)
+    return matchesSearch && matchesFilter && matchesSexo && matchesPelotao && matchesDia && matchesHyrox
   })
 
   // Sort: asc = primeiro inscrito (mais antigo), desc = mais recente
@@ -462,10 +494,11 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
     if (selectedSexo) filterParts.push(selectedSexo)
     if (activeFilter === 'validated') filterParts.push('validados')
     if (activeFilter === 'not_validated') filterParts.push('pendentes')
+    if (selectedHyrox) filterParts.push(selectedHyrox === 'sim' ? 'hyrox' : 'sem-hyrox')
     const filterSuffix = filterParts.length > 0 ? `_${filterParts.join('_')}` : ''
 
     const rows = [
-      ["#", "Pelotão", "Nome", "Sexo", "Telefone", "Email", "CPF", "Data/Hora", "Evento", "Validado"],
+      ["#", "Pelotão", "Nome", "Sexo", "Telefone", "Email", "CPF", "Data/Hora", "Evento", "Validado", "HYROX"],
       ...sorted.map((item) => [
         String(item.id ? inscriptionMap.get(item.id) || '' : ''),
         item.pelotao || "",
@@ -477,6 +510,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
         item.data || "",
         item.event || "",
         item.validated ? "Sim" : "Não",
+        textoHyrox(item.hyrox),
       ]),
     ]
     const csv = "data:text/csv;charset=utf-8," + encodeURIComponent(
@@ -643,6 +677,13 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
       {selectedDia ? (
         <FilterChip label="Dia" value={selectedDia} onRemove={() => setSelectedDia(null)} />
       ) : null}
+      {selectedHyrox ? (
+        <FilterChip
+          label="HYROX"
+          value={selectedHyrox === 'sim' ? 'Inscritos' : 'Não inscritos'}
+          onRemove={() => setSelectedHyrox(null)}
+        />
+      ) : null}
     </div>
   )
 
@@ -756,6 +797,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
                         <StatusPill tone={item.validated ? 'success' : 'warning'}>
                           {item.validated ? 'Presente' : 'Ausente'}
                         </StatusPill>
+                        {item.hyrox?.length ? <SeloHyrox lista={item.hyrox} /> : null}
                         <span className="text-meta text-ink-muted">{extractTime(item.data)}</span>
                       </span>
                     </span>
@@ -810,6 +852,10 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
                           <dd className="mt-0.5 truncate text-sm text-ink">{item.email}</dd>
                         </div>
                       ) : null}
+                      <div className="col-span-2 min-w-0">
+                        <dt className="ds-eyebrow">HYROX</dt>
+                        <dd className="mt-0.5 text-sm text-ink">{textoHyrox(item.hyrox) || 'Nenhuma inscrição'}</dd>
+                      </div>
                     </dl>
 
                     <div className="mt-4 flex gap-2">
@@ -858,6 +904,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
                 <TH width="150px">Telefone</TH>
                 <TH width="150px">CPF</TH>
                 <TH width="170px">Data/Hora</TH>
+                <TH width="120px">HYROX</TH>
                 <TH width="150px">Presença</TH>
                 <TH align="center" width="110px">Ações</TH>
               </THead>
@@ -885,6 +932,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
                       <TD className="font-mono text-xs text-ink-muted">{item.telefone || "—"}</TD>
                       <TD className="font-mono text-xs text-ink-muted">{formatCPF(item.cpf)}</TD>
                       <TD className="whitespace-nowrap text-meta text-ink-muted">{item.data || "—"}</TD>
+                      <TD><SeloHyrox lista={item.hyrox} /></TD>
                       <TD>
                         <Button
                           variant={item.validated ? 'subtle' : 'outline'}
@@ -1090,6 +1138,7 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
                 setSelectedSexo(null)
                 setSelectedPelotao(null)
                 setSelectedDia(null)
+                setSelectedHyrox(null)
                 setSortOrder('desc')
               }}
               block
@@ -1163,6 +1212,25 @@ export function CheckInModule({ initialEventoId }: { initialEventoId?: string | 
                   {uniquePelotoes.map(p => (
                     <option key={p} value={p}>{p} — {statsByPelotao(p)} inscritos</option>
                   ))}
+                </select>
+                <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              </div>
+            </div>
+          ) : null}
+
+          {totalHyrox > 0 ? (
+            <div>
+              <label htmlFor={filterIds.hyrox} className="ds-label mb-2 block">HYROX</label>
+              <div className="relative">
+                <select
+                  id={filterIds.hyrox}
+                  value={selectedHyrox || ''}
+                  onChange={e => setSelectedHyrox((e.target.value || null) as FiltroHyrox | null)}
+                  className={selectClass}
+                >
+                  <option value="">Todos ({checkInData.length})</option>
+                  <option value="sim">Inscritos em HYROX — {totalHyrox}</option>
+                  <option value="nao">Não inscritos — {checkInData.length - totalHyrox}</option>
                 </select>
                 <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
               </div>

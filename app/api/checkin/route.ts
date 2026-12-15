@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { sincronizarInscritosLp, type ResultadoSincronizacao } from '@/lib/checkin/espelho-lp'
 import { formatarDataHoraBR, formatarDataPura, formatarHoraBR } from '@/lib/datas'
+import { hyroxDoCpf, inscricoesHyroxPorCpf, type InscricaoHyrox } from '@/lib/checkin/hyrox'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -28,6 +29,8 @@ interface CheckInData {
   validated?: boolean
   validated_at?: string | null
   qr_code?: string
+  /** Treinos de HYROX em que este CPF se inscreveu (qualquer evento). */
+  hyrox?: InscricaoHyrox[]
 }
 
 /**
@@ -61,7 +64,7 @@ export async function GET(request: NextRequest) {
       query = query.eq('evento_id', eventoId)
     }
 
-    const { data, error } = await query
+    const [{ data, error }, hyrox] = await Promise.all([query, inscricoesHyroxPorCpf(supabase)])
 
     if (error) {
       console.error('[v0] Supabase error fetching checkins:', error)
@@ -89,6 +92,7 @@ export async function GET(request: NextRequest) {
       validated: record.validacao_do_checkin || false,
       validated_at: record.validacao_do_checkin ? record.data_hora_checkin : null,
       qr_code: record.qr_code || '',
+      hyrox: hyroxDoCpf(hyrox, record.cpf),
     }))
 
     return NextResponse.json({
